@@ -29,67 +29,77 @@ st.set_page_config(
 # ---------------------------------------------------------
 st.markdown("""
 <style>
-    .stApp {
-        background: linear-gradient(135deg, #07130f 0%, #0b1d17 55%, #10251c 100%);
-        color: #eef7f0;
-    }
-    [data-testid="stSidebar"] {
-        background: #091711;
-        border-right: 1px solid #1e3a2b;
-    }
-    .hero {
-        padding: 26px 28px;
-        border: 1px solid #28543b;
-        border-radius: 18px;
-        background: linear-gradient(120deg, #10291d, #102019);
-        margin-bottom: 20px;
-    }
-    .hero h1 {
-        color: #eaffef;
-        margin-bottom: 6px;
-        font-size: 2.25rem;
-    }
-    .hero p {
-        color: #b8d4c1;
-        margin-bottom: 0;
-        font-size: 1.02rem;
-    }
-    .section-card {
-        background: #102219;
-        border: 1px solid #244532;
-        border-radius: 14px;
-        padding: 18px;
-        margin-bottom: 12px;
-    }
-    .small-muted {
-        color: #a9c3b1;
-        font-size: 0.9rem;
-    }
-    div.stButton > button[kind="primary"] {
-        background: #39a96b;
-        border: 1px solid #39a96b;
-        color: white;
-        font-weight: 700;
-        border-radius: 10px;
-        min-height: 46px;
-    }
-    div.stButton > button[kind="primary"]:hover {
-        background: #2d8d58;
-        border-color: #2d8d58;
-        color: white;
-    }
-    div[data-testid="stMetric"] {
-        background: #102219;
-        border: 1px solid #244532;
-        padding: 14px;
-        border-radius: 12px;
-    }
-    h1, h2, h3 {
-        color: #eaffef;
-    }
-    .stTabs [data-baseweb="tab"] {
-        color: #cce5d3;
-    }
+
+/* Main Dashboard */
+.stApp {
+    background: #081710;
+    color: #FFFFFF;
+    font-size: 17px;
+}
+
+/* Normal Text */
+.stMarkdown p,
+.stMarkdown li {
+    color: #F1FFF5 !important;
+    font-size: 17px !important;
+    line-height: 1.7 !important;
+}
+
+/* Headings */
+h1, h2, h3, h4 {
+    color: #FFFFFF !important;
+    font-weight: 800 !important;
+}
+
+/* Sidebar */
+[data-testid="stSidebar"] {
+    background: #10251A;
+}
+
+[data-testid="stSidebar"] * {
+    color: #FFFFFF !important;
+    font-size: 16px !important;
+}
+
+/* Metrics */
+[data-testid="stMetric"] {
+    background: #173525;
+    border: 1px solid #4A9561;
+    border-radius: 12px;
+    padding: 16px;
+}
+
+[data-testid="stMetricLabel"],
+[data-testid="stMetricValue"] {
+    color: #FFFFFF !important;
+}
+
+/* Buttons */
+.stButton button {
+    font-size: 17px !important;
+    font-weight: 700 !important;
+    border-radius: 10px;
+}
+
+/* Upload Box */
+[data-testid="stFileUploader"] {
+    background: #142B1E;
+    border: 1px solid #4A9561;
+    border-radius: 12px;
+    padding: 12px;
+}
+
+/* Input Labels */
+label, [data-testid="stWidgetLabel"] {
+    color: #FFFFFF !important;
+    font-weight: 600 !important;
+}
+
+/* Captions */
+.stCaption {
+    color: #C7E5D0 !important;
+}
+
 </style>
 """, unsafe_allow_html=True)
 
