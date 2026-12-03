@@ -1,129 +1,183 @@
-import os
-from io import BytesIO
-from datetime import datetime
-
 import streamlit as st
 import torch
 import torch.nn as nn
 from torchvision import models, transforms
 from PIL import Image
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.lib.units import mm
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+import pandas as pd
+import io
+import csv
+from datetime import datetime
+from collections import Counter
 
+# =========================================================
+# AgroVision AI | Fruit Recognition & Visual Quality Assessment
+# =========================================================
 
-# ---------------------------------------------------------
-# PAGE CONFIGURATION
-# ---------------------------------------------------------
 st.set_page_config(
     page_title="AgroVision AI",
-    page_icon="🌿",
+    page_icon="🍃",
     layout="wide",
     initial_sidebar_state="expanded"
 )
 
-# ---------------------------------------------------------
-# THEME / CUSTOM CSS
-# ---------------------------------------------------------
-st.markdown("""
-<style>
+MODEL_PATH = "agrovision_model.pth"
+UNKNOWN_THRESHOLD = 90.0
 
-/* Main Dashboard */
-.stApp {
-    background: #081710;
-    color: #FFFFFF;
-    font-size: 17px;
-}
-
-/* Normal Text */
-.stMarkdown p,
-.stMarkdown li {
-    color: #F1FFF5 !important;
-    font-size: 17px !important;
-    line-height: 1.7 !important;
-}
-
-/* Headings */
-h1, h2, h3, h4 {
-    color: #FFFFFF !important;
-    font-weight: 800 !important;
-}
-
-/* Sidebar */
-[data-testid="stSidebar"] {
-    background: #10251A;
-}
-
-[data-testid="stSidebar"] * {
-    color: #FFFFFF !important;
-    font-size: 16px !important;
-}
-
-/* Metrics */
-[data-testid="stMetric"] {
-    background: #173525;
-    border: 1px solid #4A9561;
-    border-radius: 12px;
-    padding: 16px;
-}
-
-[data-testid="stMetricLabel"],
-[data-testid="stMetricValue"] {
-    color: #FFFFFF !important;
-}
-
-/* Buttons */
-.stButton button {
-    font-size: 17px !important;
-    font-weight: 700 !important;
-    border-radius: 10px;
-}
-
-/* Upload Box */
-[data-testid="stFileUploader"] {
-    background: #142B1E;
-    border: 1px solid #4A9561;
-    border-radius: 12px;
-    padding: 12px;
-}
-
-/* Input Labels */
-label, [data-testid="stWidgetLabel"] {
-    color: #FFFFFF !important;
-    font-weight: 600 !important;
-}
-
-/* Captions */
-.stCaption {
-    color: #C7E5D0 !important;
-}
-
-</style>
-""", unsafe_allow_html=True)
-
-
-# ---------------------------------------------------------
-# MODEL CLASSES - KEEP IN SYNC WITH TRAINING
-# ---------------------------------------------------------
-fruit_classes = [
+FRUIT_CLASSES = [
     "Apple", "Banana", "Guava", "Lemon",
     "Lime", "Orange", "Pomegranate"
 ]
-quality_classes = ["Bad", "Good", "Mixed"]
+QUALITY_CLASSES = ["Bad", "Good", "Mixed"]
 
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+FRUIT_INFO = {
+    "Apple": {
+        "description": "A widely consumed fruit containing dietary fibre and vitamin C.",
+        "nutrition": "Fibre, vitamin C and polyphenols",
+        "storage": "Store in a cool place or refrigerate for longer freshness."
+    },
+    "Banana": {
+        "description": "A soft fruit and source of carbohydrates and potassium.",
+        "nutrition": "Carbohydrates, potassium and vitamin B6",
+        "storage": "Keep at room temperature until ripe."
+    },
+    "Guava": {
+        "description": "A tropical fruit known for its vitamin C and dietary fibre.",
+        "nutrition": "Vitamin C, fibre and antioxidants",
+        "storage": "Keep at room temperature to ripen; refrigerate when ripe."
+    },
+    "Lemon": {
+        "description": "A citrus fruit commonly used for its acidic juice and flavour.",
+        "nutrition": "Vitamin C and citric acid",
+        "storage": "Refrigerate to help retain freshness."
+    },
+    "Lime": {
+        "description": "A small citrus fruit used in beverages and cooking.",
+        "nutrition": "Vitamin C and citric acid",
+        "storage": "Store in a cool place or refrigerate."
+    },
+    "Orange": {
+        "description": "A citrus fruit and a familiar source of vitamin C.",
+        "nutrition": "Vitamin C, fibre and folate",
+        "storage": "Refrigerate for longer storage."
+    },
+    "Pomegranate": {
+        "description": "A fruit containing edible juicy seeds called arils.",
+        "nutrition": "Fibre and polyphenol antioxidants",
+        "storage": "Store whole fruit in a cool place or refrigerate."
+    }
+}
 
+# ------------------------- Styling -------------------------
 
-class AgroVisionAI(nn.Module):
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap');
+
+html, body, [class*="css"] {
+    font-family: 'DM Sans', sans-serif;
+}
+.stApp {
+    background: linear-gradient(135deg, #071b16 0%, #0b2920 48%, #102f25 100%);
+    color: #edf7f0;
+}
+[data-testid="stSidebar"] {
+    background: #081f19;
+    border-right: 1px solid rgba(169, 220, 184, .15);
+}
+h1, h2, h3 {
+    font-family: 'Manrope', sans-serif !important;
+    color: #effff2 !important;
+}
+p, label, span, div {
+    color: inherit;
+}
+.hero {
+    padding: 28px 30px;
+    border: 1px solid rgba(173, 224, 184, .20);
+    border-radius: 22px;
+    background: linear-gradient(120deg, rgba(24, 85, 58, .82), rgba(11, 45, 34, .85));
+    margin-bottom: 22px;
+}
+.hero-kicker {
+    color: #a9e6b9;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+}
+.hero-title {
+    font-family: 'Manrope', sans-serif;
+    font-size: 34px;
+    font-weight: 800;
+    margin: 8px 0;
+    color: #f4fff5;
+}
+.hero-sub {
+    color: #c5dfcc;
+    font-size: 15px;
+}
+.metric-card {
+    background: rgba(20, 65, 48, .72);
+    border: 1px solid rgba(173, 224, 184, .17);
+    border-radius: 16px;
+    padding: 18px;
+    min-height: 105px;
+}
+.metric-label {
+    color: #a9cdb3;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+}
+.metric-value {
+    color: #f4fff5;
+    font-family: 'Manrope', sans-serif;
+    font-size: 26px;
+    font-weight: 800;
+    margin-top: 6px;
+}
+.info-card {
+    background: rgba(18, 57, 43, .68);
+    border: 1px solid rgba(173, 224, 184, .16);
+    border-radius: 16px;
+    padding: 18px;
+    margin: 8px 0;
+}
+.small-muted {
+    color: #b3cdbb;
+    font-size: 13px;
+}
+div.stButton > button, div.stDownloadButton > button {
+    background: #9ee6ad;
+    color: #09251a;
+    border: 0;
+    border-radius: 10px;
+    font-weight: 700;
+}
+div.stButton > button:hover, div.stDownloadButton > button:hover {
+    background: #c1f3ca;
+    color: #09251a;
+}
+[data-testid="stFileUploader"] {
+    background: rgba(20, 65, 48, .55);
+    border: 1px dashed rgba(169, 230, 185, .5);
+    border-radius: 14px;
+    padding: 12px;
+}
+hr {
+    border-color: rgba(173, 224, 184, .18);
+}
+</style>
+""", unsafe_allow_html=True)
+
+# ------------------------- Model -------------------------
+
+class AgroVisionModel(nn.Module):
     def __init__(self):
         super().__init__()
-
         backbone = models.mobilenet_v3_small(weights=None)
         self.features = backbone.features
         self.avgpool = backbone.avgpool
-
         self.fruit_head = nn.Sequential(
             nn.Linear(576, 256),
             nn.ReLU(),
@@ -141,40 +195,32 @@ class AgroVisionAI(nn.Module):
         x = self.features(x)
         x = self.avgpool(x)
         x = torch.flatten(x, 1)
-
         fruit_output = self.fruit_head(x)
         quality_output = self.quality_head(x)
         return fruit_output, quality_output
 
-
 @st.cache_resource
 def load_model():
-    model_path = os.path.join(
-        os.path.dirname(os.path.abspath(__file__)),
-        "agrovision_model.pth"
-    )
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model = AgroVisionModel().to(device)
+    checkpoint = torch.load(MODEL_PATH, map_location=device)
+    if isinstance(checkpoint, dict) and "state_dict" in checkpoint:
+        state_dict = checkpoint["state_dict"]
+    elif isinstance(checkpoint, dict) and "model_state_dict" in checkpoint:
+        state_dict = checkpoint["model_state_dict"]
+    else:
+        state_dict = checkpoint
 
-    if not os.path.exists(model_path):
-        raise FileNotFoundError(
-            "agrovision_model.pth was not found. Keep it in the same folder as app.py."
-        )
-
-    model = AgroVisionAI()
-    checkpoint = torch.load(
-        model_path,
-        map_location=device,
-        weights_only=True
-    )
-    model.load_state_dict(checkpoint)
-    model.to(device)
+    # Handle checkpoints saved from DataParallel.
+    state_dict = {
+        key.replace("module.", "", 1) if key.startswith("module.") else key: value
+        for key, value in state_dict.items()
+    }
+    model.load_state_dict(state_dict, strict=True)
     model.eval()
-    return model
+    return model, device
 
-
-# ---------------------------------------------------------
-# IMAGE PREPROCESSING - SAME AS ORIGINAL APP
-# ---------------------------------------------------------
-transform = transforms.Compose([
+TRANSFORM = transforms.Compose([
     transforms.Resize((224, 224)),
     transforms.ToTensor(),
     transforms.Normalize(
@@ -183,478 +229,362 @@ transform = transforms.Compose([
     )
 ])
 
+def analyse_image(image, model, device):
+    image = image.convert("RGB")
+    tensor = TRANSFORM(image).unsqueeze(0).to(device)
 
-# ---------------------------------------------------------
-# FRUIT REFERENCE INFORMATION
-# ---------------------------------------------------------
-fruit_info = {
-    "Apple": {
-        "emoji": "🍎",
-        "about": "A widely consumed fruit that provides dietary fibre and vitamin C.",
-        "nutrients": "Fibre, vitamin C and potassium",
-        "storage": "Keep in the refrigerator for longer freshness. Store away from easily bruised produce."
-    },
-    "Banana": {
-        "emoji": "🍌",
-        "about": "A soft, energy-providing fruit that contains potassium and vitamin B6.",
-        "nutrients": "Potassium, vitamin B6 and carbohydrates",
-        "storage": "Keep unripe bananas at room temperature. Refrigerate ripe bananas if needed; the peel may darken."
-    },
-    "Guava": {
-        "emoji": "🍈",
-        "about": "A fruit known for its vitamin C and dietary fibre content.",
-        "nutrients": "Vitamin C, fibre and folate",
-        "storage": "Allow unripe guavas to ripen at room temperature. Refrigerate ripe fruit."
-    },
-    "Lemon": {
-        "emoji": "🍋",
-        "about": "A citrus fruit commonly used for its juice and flavour.",
-        "nutrients": "Vitamin C and small amounts of potassium",
-        "storage": "Store at room temperature for short periods or refrigerate to help retain freshness."
-    },
-    "Lime": {
-        "emoji": "🟢",
-        "about": "A small citrus fruit used in drinks, cooking and flavouring.",
-        "nutrients": "Vitamin C and citric acid",
-        "storage": "Refrigerate in a suitable container to help slow moisture loss."
-    },
-    "Orange": {
-        "emoji": "🍊",
-        "about": "A citrus fruit that is a source of vitamin C and water.",
-        "nutrients": "Vitamin C, folate and fibre",
-        "storage": "Keep in a cool place for short-term use or refrigerate for longer storage."
-    },
-    "Pomegranate": {
-        "emoji": "❤️",
-        "about": "A fruit containing edible juicy arils and naturally occurring plant compounds.",
-        "nutrients": "Fibre, vitamin C, vitamin K and polyphenols",
-        "storage": "Store whole fruit in a cool place or refrigerator. Refrigerate separated arils in a covered container."
+    with torch.no_grad():
+        fruit_logits, quality_logits = model(tensor)
+        fruit_probs = torch.softmax(fruit_logits, dim=1)[0]
+        quality_probs = torch.softmax(quality_logits, dim=1)[0]
+
+    fruit_values, fruit_indices = torch.topk(fruit_probs, k=3)
+    top_fruit = FRUIT_CLASSES[int(fruit_indices[0])]
+    fruit_confidence = float(fruit_values[0]) * 100
+    is_unknown = fruit_confidence < UNKNOWN_THRESHOLD
+
+    quality_values, quality_indices = torch.topk(quality_probs, k=3)
+    quality_name = QUALITY_CLASSES[int(quality_indices[0])]
+    quality_confidence = float(quality_values[0]) * 100
+
+    return {
+        "fruit": "Unknown / Unsupported Fruit" if is_unknown else top_fruit,
+        "predicted_fruit": top_fruit,
+        "fruit_confidence": fruit_confidence,
+        "quality": None if is_unknown else quality_name,
+        "quality_confidence": None if is_unknown else quality_confidence,
+        "is_unknown": is_unknown,
+        "top_fruits": [
+            (FRUIT_CLASSES[int(i)], float(v) * 100)
+            for v, i in zip(fruit_values, fruit_indices)
+        ],
+        "top_qualities": [
+            (QUALITY_CLASSES[int(i)], float(v) * 100)
+            for v, i in zip(quality_values, quality_indices)
+        ],
+        "timestamp": datetime.now().strftime("%d %b %Y, %I:%M %p")
     }
-}
 
+# ------------------------- Session state -------------------------
 
-# ---------------------------------------------------------
-# PDF REPORT
-# ---------------------------------------------------------
+if "history" not in st.session_state:
+    st.session_state.history = []
+
+# ------------------------- PDF report -------------------------
+
 def create_pdf_report(result):
-    buffer = BytesIO()
-    doc = SimpleDocTemplate(
-        buffer,
-        pagesize=A4,
-        rightMargin=18 * mm,
-        leftMargin=18 * mm,
-        topMargin=18 * mm,
-        bottomMargin=18 * mm
-    )
+    try:
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib import colors
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        from reportlab.lib.units import mm
+        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+    except ImportError:
+        return None
 
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer, pagesize=A4,
+        rightMargin=18 * mm, leftMargin=18 * mm,
+        topMargin=18 * mm, bottomMargin=18 * mm
+    )
     styles = getSampleStyleSheet()
     title_style = ParagraphStyle(
-        "AgroTitle",
-        parent=styles["Title"],
-        textColor=colors.HexColor("#176b3a"),
-        fontSize=22,
-        spaceAfter=12
+        "AgroTitle", parent=styles["Title"],
+        textColor=colors.HexColor("#176b43"),
+        fontSize=22, leading=28, spaceAfter=8
     )
-    body_style = ParagraphStyle(
-        "AgroBody",
-        parent=styles["BodyText"],
-        leading=16,
-        spaceAfter=8
+    subtitle_style = ParagraphStyle(
+        "AgroSubtitle", parent=styles["Normal"],
+        textColor=colors.HexColor("#4b6355"),
+        fontSize=9, leading=13
     )
-
     story = [
         Paragraph("AgroVision AI", title_style),
-        Paragraph("Fruit Recognition & Quality Assessment Report", styles["Heading2"]),
-        Spacer(1, 8),
-        Paragraph(
-            "Generated on: " + result["timestamp"],
-            body_style
-        ),
-        Spacer(1, 8)
+        Paragraph("Fruit Recognition & Visual Quality Assessment Report", subtitle_style),
+        Spacer(1, 12)
     ]
-
-    quality_text = result["quality"]
-    if result["fruit"] == "Lemon":
-        quality_text = "Not validated for Lemon (dataset limitation)"
 
     rows = [
-        ["Analysis Field", "Result"],
-        ["Detected fruit", result["fruit"]],
-        ["Fruit confidence", f'{result["fruit_confidence"]:.2f}%'],
-        ["Predicted quality", quality_text],
+        ["Report field", "Result"],
+        ["Date and time", result["timestamp"]],
+        ["Fruit prediction", result["fruit"]],
+        ["Fruit confidence", f'{result["fruit_confidence"]:.2f}%']
     ]
+    if result["is_unknown"]:
+        rows.append(["Quality assessment", "Not generated for unsupported/low-confidence image"])
+    else:
+        rows.extend([
+            ["Visual quality category", result["quality"]],
+            ["Quality confidence", f'{result["quality_confidence"]:.2f}%']
+        ])
+        if result["predicted_fruit"] == "Lemon":
+            rows.append(["Lemon limitation", "Quality output is not validated; training data contained only Mixed Lemon samples."])
 
-    table = Table(rows, colWidths=[65 * mm, 95 * mm])
+    table = Table(rows, colWidths=[58 * mm, 105 * mm])
     table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#176b3a")),
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#176b43")),
         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#b7c9bd")),
-        ("BACKGROUND", (0, 1), (-1, -1), colors.HexColor("#f3f8f4")),
-        ("TEXTCOLOR", (0, 1), (-1, -1), colors.HexColor("#183326")),
-        ("PADDING", (0, 0), (-1, -1), 9),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#c8d8cd")),
+        ("BACKGROUND", (0, 1), (-1, -1), colors.HexColor("#f4f8f5")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("PADDING", (0, 0), (-1, -1), 8)
     ]))
-    story.append(table)
-    story.append(Spacer(1, 16))
-
-    story.append(Paragraph("Top 3 fruit predictions", styles["Heading2"]))
-    for item in result["top3"]:
-        story.append(
-            Paragraph(
-                f'{item["name"]}: {item["confidence"]:.2f}%',
-                body_style
-            )
-        )
-
-    story.append(Spacer(1, 10))
-    story.append(Paragraph("Important note", styles["Heading2"]))
+    story.extend([table, Spacer(1, 16)])
+    story.append(Paragraph("Top fruit predictions", styles["Heading2"]))
+    for name, confidence in result["top_fruits"]:
+        story.append(Paragraph(f"{name}: {confidence:.2f}%", styles["Normal"]))
+    story.append(Spacer(1, 12))
     story.append(Paragraph(
-        "Confidence is the model's confidence score, not a guarantee of real-world accuracy. "
-        "This report is an educational project output and should not be treated as a certified "
-        "food-safety inspection. Lemon quality predictions are not validated because the "
-        "training dataset contained Lemon images only in the Mixed quality category.",
-        body_style
+        "Disclaimer: AgroVision AI is an academic prototype that classifies visible image patterns. "
+        "It does not certify food safety, detect chemical contamination, or replace expert inspection.",
+        subtitle_style
     ))
-    story.append(Spacer(1, 10))
-    story.append(Paragraph(
-        "AgroVision AI | B.Tech Biotechnology Major Project",
-        body_style
-    ))
-
     doc.build(story)
     buffer.seek(0)
     return buffer.getvalue()
 
+# ------------------------- Sidebar and header -------------------------
 
-# ---------------------------------------------------------
-# SESSION STATE
-# ---------------------------------------------------------
-if "scan_history" not in st.session_state:
-    st.session_state.scan_history = []
-
-if "latest_result" not in st.session_state:
-    st.session_state.latest_result = None
-
-
-# ---------------------------------------------------------
-# SIDEBAR
-# ---------------------------------------------------------
 with st.sidebar:
-    st.markdown("## 🌿 AgroVision AI")
-    st.caption("AI-powered fruit analysis")
+    st.markdown("## 🍃 AgroVision AI")
+    st.caption("Smart fruit recognition system")
     page = st.radio(
-        "Navigation",
-        [
-            "Home & Scanner",
-            "Analytics",
-            "Fruit Library",
-            "Scan History",
-            "About Project"
-        ]
+        "NAVIGATION",
+        ["Home & Scanner", "Analytics", "Fruit Library", "Scan History", "About Project"]
     )
-    st.divider()
-    st.caption(f"Device: {'GPU' if torch.cuda.is_available() else 'CPU'}")
-    st.caption("Model: MobileNetV3 Small")
-    st.caption("Supported fruits: 7")
+    st.markdown("---")
+    st.markdown("**Model information**")
+    st.caption("Architecture: MobileNetV3 Small")
+    st.caption("Fruit classes: 7")
+    st.caption("Quality classes: 3")
+    st.caption(f"Unknown threshold: {UNKNOWN_THRESHOLD:.0f}%")
+    st.markdown("---")
+    st.caption("B.Tech Biotechnology | Academic Prototype")
 
-
-# ---------------------------------------------------------
-# HEADER
-# ---------------------------------------------------------
 st.markdown("""
 <div class="hero">
-    <h1>🌿 AgroVision AI</h1>
-    <p>AI-Powered Indian Fruit Recognition & Quality Assessment</p>
-    <p class="small-muted">Upload a fruit image, explore model predictions and review the analysis.</p>
+  <div class="hero-kicker">AI-powered agriculture technology</div>
+  <div class="hero-title">AgroVision AI</div>
+  <div class="hero-sub">Fruit Recognition & Visual Quality Assessment</div>
 </div>
 """, unsafe_allow_html=True)
 
+# ------------------------- Load model -------------------------
 
-# ---------------------------------------------------------
-# HOME & SCANNER
-# ---------------------------------------------------------
+try:
+    model, device = load_model()
+    model_ready = True
+except FileNotFoundError:
+    model_ready = False
+    st.error(f"Model file not found: {MODEL_PATH}. Please ensure it exists in the GitHub repository.")
+except Exception as error:
+    model_ready = False
+    st.error("The model could not be loaded. Check that agrovision_model.pth matches the current model architecture.")
+    st.exception(error)
+
+if model_ready:
+    st.caption(f"Model status: Ready  •  Device: {str(device).upper()}")
+
+# ------------------------- Home & Scanner -------------------------
+
 if page == "Home & Scanner":
-    total_scans = len(st.session_state.scan_history)
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Supported Fruits", "7")
-    c2.metric("Total Scans This Session", total_scans)
-    c3.metric("Model Architecture", "MobileNetV3")
-
-    st.subheader("🍏 Smart Fruit Scanner")
-    st.write("Upload a clear image containing one fruit for analysis.")
+    st.subheader("🍎 Fruit Scanner")
+    st.write("Upload a clear image of one fruit. The model will predict the fruit category and its visual quality class.")
 
     uploaded_file = st.file_uploader(
-        "Choose a fruit image",
-        type=["jpg", "jpeg", "png"],
-        help="Supported formats: JPG, JPEG and PNG"
+        "Upload fruit image",
+        type=["jpg", "jpeg", "png", "webp"],
+        help="Use a clear image with one fruit visible."
     )
 
-    if uploaded_file is not None:
+    if uploaded_file is not None and model_ready:
         try:
             image = Image.open(uploaded_file).convert("RGB")
-            left, right = st.columns([1, 1])
-
+            left, right = st.columns([1, 1.15], gap="large")
             with left:
-                st.image(
-                    image,
-                    caption="Uploaded fruit image",
-                    use_container_width=True
-                )
-
+                st.image(image, caption="Uploaded fruit image", use_container_width=True)
+                analyse_button = st.button("Analyse Fruit", type="primary", use_container_width=True)
             with right:
-                st.markdown("### Ready to analyse?")
-                st.write("The model will return fruit predictions and a quality classification.")
-                analyse_clicked = st.button(
-                    "🔍 Analyse Fruit",
-                    type="primary",
-                    use_container_width=True
-                )
-
-            if analyse_clicked:
-                with st.spinner("Analysing image with AgroVision AI..."):
-                    model = load_model()
-                    input_tensor = transform(image).unsqueeze(0).to(device)
-
-                    with torch.no_grad():
-                        fruit_output, quality_output = model(input_tensor)
-                        fruit_probs = torch.softmax(fruit_output, dim=1)[0]
-                        quality_probs = torch.softmax(quality_output, dim=1)[0]
-
-                    top_values, top_indices = torch.topk(fruit_probs, k=3)
-                    top3 = [
-                        {
-                            "name": fruit_classes[index],
-                            "confidence": float(value) * 100
-                        }
-                        for value, index in zip(
-                            top_values.cpu().tolist(),
-                            top_indices.cpu().tolist()
-                        )
-                    ]
-
-                    fruit_idx = int(torch.argmax(fruit_probs).item())
-                    quality_idx = int(torch.argmax(quality_probs).item())
-                    fruit_name = fruit_classes[fruit_idx]
-
-                    result = {
-                        "fruit": fruit_name,
-                        "fruit_confidence": float(fruit_probs[fruit_idx].item()) * 100,
-                        "quality": quality_classes[quality_idx],
-                        "quality_confidence": float(quality_probs[quality_idx].item()) * 100,
-                        "top3": top3,
-                        "timestamp": datetime.now().strftime("%d %b %Y, %I:%M:%S %p")
-                    }
-
+                st.markdown("### Analysis result")
+                if analyse_button:
+                    with st.spinner("Analysing image..."):
+                        result = analyse_image(image, model, device)
                     st.session_state.latest_result = result
-                    st.session_state.scan_history.append(result)
+                    st.session_state.history.append(result)
 
-            result = st.session_state.latest_result
-            if result is not None:
-                st.divider()
-                st.subheader("📊 Prediction Results")
-                st.success("Image analysis completed.")
+                result = st.session_state.get("latest_result")
+                if result:
+                    if result["is_unknown"]:
+                        st.warning("Unknown / Unsupported Fruit")
+                        st.metric("Top fruit match", result["predicted_fruit"])
+                        st.metric("Model confidence", f'{result["fruit_confidence"]:.2f}%')
+                        st.info("The top prediction is below the 90% confidence threshold. Quality assessment has been withheld.")
+                    else:
+                        st.success(f'Predicted fruit: {result["fruit"]}')
+                        c1, c2 = st.columns(2)
+                        c1.metric("Fruit confidence", f'{result["fruit_confidence"]:.2f}%')
+                        c2.metric("Visual quality", result["quality"])
+                        st.metric("Quality confidence", f'{result["quality_confidence"]:.2f}%')
 
-                r1, r2 = st.columns(2)
-                r1.metric(
-                    "Detected Fruit",
-                    result["fruit"],
-                    f'{result["fruit_confidence"]:.2f}% confidence'
-                )
+                        if result["predicted_fruit"] == "Lemon":
+                            st.warning("Lemon limitation: the training data contained only Mixed Lemon samples. Lemon quality predictions are not validated.")
 
-                if result["fruit"] == "Lemon":
-                    r2.metric("Quality Assessment", "Not validated")
-                    st.warning(
-                        "Lemon limitation: the training dataset contained Lemon images "
-                        "only in the Mixed quality category. Good/Bad quality predictions "
-                        "for Lemon are not validated, so this app does not display a "
-                        "quality label for this prediction."
-                    )
-                else:
-                    r2.metric(
-                        "Predicted Quality",
-                        result["quality"],
-                        f'{result["quality_confidence"]:.2f}% confidence'
-                    )
+                    with st.expander("View top 3 fruit predictions"):
+                        for name, confidence in result["top_fruits"]:
+                            st.write(f"**{name}** — {confidence:.2f}%")
+                    if not result["is_unknown"]:
+                        with st.expander("View quality class scores"):
+                            for name, confidence in result["top_qualities"]:
+                                st.write(f"**{name}** — {confidence:.2f}%")
 
-                st.markdown("### Top 3 Fruit Predictions")
-                for item in result["top3"]:
-                    st.write(
-                        f'**{item["name"]}** — {item["confidence"]:.2f}%'
-                    )
-                    st.progress(min(100, max(0, int(item["confidence"]))))
-
-                st.caption(
-                    "Confidence is the model's score for this image. It is not the same as "
-                    "verified real-world accuracy."
-                )
-
-                info = fruit_info[result["fruit"]]
-                st.markdown("### Fruit Information")
-                st.write(f'{info["emoji"]} **{result["fruit"]}**')
-                st.write(info["about"])
-                st.write(f'**Nutrients:** {info["nutrients"]}')
-                st.write(f'**Storage tip:** {info["storage"]}')
-
-                pdf_bytes = create_pdf_report(result)
-                st.download_button(
-                    "📄 Download Analysis Report (PDF)",
-                    data=pdf_bytes,
-                    file_name="AgroVision_AI_Report.pdf",
-                    mime="application/pdf"
-                )
-
+                    pdf_data = create_pdf_report(result)
+                    if pdf_data:
+                        st.download_button(
+                            "📄 Download PDF Report",
+                            data=pdf_data,
+                            file_name="AgroVision_AI_Report.pdf",
+                            mime="application/pdf",
+                            use_container_width=True
+                        )
+                    else:
+                        st.info("PDF export needs the reportlab package. Add reportlab to requirements.txt if it is missing.")
         except Exception as error:
-            st.error(f"Could not process this image: {error}")
-            st.info("Please try another clear JPG or PNG image.")
+            st.error("The uploaded image could not be processed.")
+            st.exception(error)
+    elif uploaded_file is not None and not model_ready:
+        st.error("Model is not ready. Resolve the model-loading error shown above.")
 
-    else:
-        st.info("Upload an image to begin fruit analysis.")
+    st.markdown("---")
+    st.markdown("### Supported fruit categories")
+    cols = st.columns(7)
+    for col, fruit in zip(cols, FRUIT_CLASSES):
+        with col:
+            st.markdown(f"<div class='metric-card'><div class='metric-value' style='font-size:15px'>{fruit}</div></div>", unsafe_allow_html=True)
 
+# ------------------------- Analytics -------------------------
 
-# ---------------------------------------------------------
-# ANALYTICS
-# ---------------------------------------------------------
 elif page == "Analytics":
-    st.subheader("📈 Scan Analytics")
-    history = st.session_state.scan_history
+    st.subheader("📊 Scan Analytics")
+    history = st.session_state.history
 
     if not history:
-        st.info("No scans yet. Analyse a fruit image first to see analytics.")
+        st.info("No scans yet. Analyse a fruit image in Home & Scanner to populate analytics.")
     else:
         total = len(history)
-        fruit_counts = {}
-        quality_counts = {}
+        unknown_count = sum(1 for item in history if item["is_unknown"])
+        known = [item for item in history if not item["is_unknown"]]
+        fruit_counts = Counter(item["fruit"] for item in history)
+        quality_counts = Counter(item["quality"] for item in known if item["quality"] is not None)
 
-        for record in history:
-            fruit_counts[record["fruit"]] = fruit_counts.get(record["fruit"], 0) + 1
-            if record["fruit"] != "Lemon":
-                quality_counts[record["quality"]] = quality_counts.get(record["quality"], 0) + 1
+        c1, c2, c3 = st.columns(3)
+        c1.markdown(f"<div class='metric-card'><div class='metric-label'>Total scans</div><div class='metric-value'>{total}</div></div>", unsafe_allow_html=True)
+        c2.markdown(f"<div class='metric-card'><div class='metric-label'>Supported predictions</div><div class='metric-value'>{len(known)}</div></div>", unsafe_allow_html=True)
+        c3.markdown(f"<div class='metric-card'><div class='metric-label'>Unknown / unsupported</div><div class='metric-value'>{unknown_count}</div></div>", unsafe_allow_html=True)
 
-        a, b, c = st.columns(3)
-        a.metric("Total Scans", total)
-        a.metric("Different Fruits Detected", len(fruit_counts))
-        b.metric("Most Detected Fruit", max(fruit_counts, key=fruit_counts.get))
-        c.metric("Quality Categories", len(quality_counts))
+        st.markdown("### Fruit prediction distribution")
+        fruit_df = pd.DataFrame(fruit_counts.items(), columns=["Fruit", "Scans"]).sort_values("Scans", ascending=False)
+        st.bar_chart(fruit_df.set_index("Fruit"))
 
-        left, right = st.columns(2)
-        with left:
-            st.markdown("### Fruit-wise Scan Count")
-            st.bar_chart(fruit_counts)
-        with right:
-            st.markdown("### Quality Prediction Count")
-            if quality_counts:
-                st.bar_chart(quality_counts)
-            else:
-                st.info("No validated quality predictions available yet.")
+        st.markdown("### Visual quality distribution")
+        if quality_counts:
+            quality_df = pd.DataFrame(quality_counts.items(), columns=["Quality", "Scans"])
+            st.bar_chart(quality_df.set_index("Quality"))
+        else:
+            st.info("No supported quality predictions available yet.")
 
+        st.caption("Analytics are based only on scans in this browser session; they are not stored in a permanent database.")
 
-# ---------------------------------------------------------
-# FRUIT LIBRARY
-# ---------------------------------------------------------
+# ------------------------- Fruit Library -------------------------
+
 elif page == "Fruit Library":
     st.subheader("📚 Fruit Library")
-    st.write("Basic reference information for the seven fruits supported by this model.")
+    st.write("Explore the fruit categories supported by the current model.")
+    for fruit in FRUIT_CLASSES:
+        info = FRUIT_INFO[fruit]
+        with st.expander(f"🍃 {fruit}"):
+            st.write(info["description"])
+            st.write(f"**Nutritional highlights:** {info['nutrition']}")
+            st.write(f"**Storage tip:** {info['storage']}")
+            if fruit == "Lemon":
+                st.warning("Dataset limitation: Lemon samples were available only in the Mixed quality class. Lemon quality predictions are not validated.")
 
-    selected_fruit = st.selectbox("Select a fruit", fruit_classes)
-    info = fruit_info[selected_fruit]
+# ------------------------- Scan History -------------------------
 
-    st.markdown(f"## {info['emoji']} {selected_fruit}")
-    st.write(info["about"])
-    st.markdown("**Key nutrients**")
-    st.write(info["nutrients"])
-    st.markdown("**General storage tip**")
-    st.write(info["storage"])
-    st.caption("Nutrition information is general reference content, not a laboratory analysis of the uploaded fruit.")
-
-
-# ---------------------------------------------------------
-# SCAN HISTORY
-# ---------------------------------------------------------
 elif page == "Scan History":
     st.subheader("🕘 Scan History")
-    history = st.session_state.scan_history
-
+    history = st.session_state.history
     if not history:
-        st.info("No scan history in this session yet.")
+        st.info("Your scan history will appear here after you analyse images.")
     else:
-        for number, record in enumerate(reversed(history), start=1):
-            with st.expander(
-                f'{number}. {record["fruit"]} — {record["timestamp"]}'
-            ):
-                st.write(
-                    f'Fruit confidence: {record["fruit_confidence"]:.2f}%'
-                )
-                if record["fruit"] == "Lemon":
-                    st.write("Quality: Not validated for Lemon")
-                else:
-                    st.write(
-                        f'Quality: {record["quality"]} '
-                        f'({record["quality_confidence"]:.2f}%)'
-                    )
-                st.write("Top 3 predictions:")
-                for item in record["top3"]:
-                    st.write(f'- {item["name"]}: {item["confidence"]:.2f}%')
+        history_rows = []
+        for index, item in enumerate(history, start=1):
+            history_rows.append({
+                "Scan": index,
+                "Date & Time": item["timestamp"],
+                "Fruit Prediction": item["fruit"],
+                "Fruit Confidence (%)": round(item["fruit_confidence"], 2),
+                "Quality": item["quality"] if item["quality"] else "Not assessed",
+                "Quality Confidence (%)": round(item["quality_confidence"], 2) if item["quality_confidence"] is not None else "—"
+            })
+        history_df = pd.DataFrame(history_rows)
+        st.dataframe(history_df, use_container_width=True, hide_index=True)
 
-        if st.button("Clear Session History"):
-            st.session_state.scan_history = []
-            st.session_state.latest_result = None
-            st.rerun()
-
-        csv_rows = ["Timestamp,Fruit,Fruit Confidence,Quality,Quality Confidence"]
-        for record in history:
-            quality = "Not validated for Lemon" if record["fruit"] == "Lemon" else record["quality"]
-            quality_conf = "" if record["fruit"] == "Lemon" else f'{record["quality_confidence"]:.2f}'
-            csv_rows.append(
-                f'{record["timestamp"]},{record["fruit"]},'
-                f'{record["fruit_confidence"]:.2f},{quality},{quality_conf}'
-            )
+        csv_buffer = io.StringIO()
+        history_df.to_csv(csv_buffer, index=False, quoting=csv.QUOTE_MINIMAL)
         st.download_button(
-            "⬇️ Download History (CSV)",
-            data="\n".join(csv_rows),
+            "⬇️ Export Scan History (CSV)",
+            data=csv_buffer.getvalue(),
             file_name="AgroVision_AI_Scan_History.csv",
             mime="text/csv"
         )
-        st.caption("History is stored only for the current Streamlit session. It resets when the session ends.")
 
+        if st.button("Clear session scan history"):
+            st.session_state.history = []
+            if "latest_result" in st.session_state:
+                del st.session_state.latest_result
+            st.rerun()
 
-# ---------------------------------------------------------
-# ABOUT PROJECT
-# ---------------------------------------------------------
+# ------------------------- About Project -------------------------
+
 elif page == "About Project":
-    st.subheader("🧪 About AgroVision AI")
-    st.write(
-        "AgroVision AI is an educational B.Tech Biotechnology major project "
-        "that uses deep learning to recognise selected fruit categories and "
-        "estimate visual quality classes from uploaded images."
-    )
+    st.subheader("ℹ️ About AgroVision AI")
+    st.markdown("""
+    **AgroVision AI** is an academic prototype developed to demonstrate how deep learning can be used
+    for fruit recognition and image-based visual quality classification.
 
-    st.markdown("### Model Details")
-    details = {
-        "Model architecture": "MobileNetV3 Small",
-        "Learning framework": "PyTorch",
-        "Application framework": "Streamlit",
-        "Input image size": "224 × 224 pixels",
-        "Fruit classes": "Apple, Banana, Guava, Lemon, Lime, Orange, Pomegranate",
-        "Quality classes": "Bad, Good, Mixed",
-        "Inference device": str(device).upper()
-    }
-    for key, value in details.items():
-        st.write(f"**{key}:** {value}")
+    **Technology stack**
+    - Python
+    - PyTorch
+    - MobileNetV3 Small
+    - Torchvision
+    - Streamlit
+    - Pillow
+    - ReportLab for PDF reports
 
-    st.markdown("### Dataset and Model Limitations")
-    st.write(
-        "The model was trained using the FruitNet dataset. The reported training "
-        "and validation metrics should be presented with their evaluation method "
-        "and must not be treated as a guarantee of performance on every real-world image."
-    )
-    st.warning(
-        "Lemon is a known dataset limitation: the training data available for Lemon "
-        "contained only the Mixed quality category. Therefore, Good/Bad quality "
-        "predictions for Lemon are not validated."
-    )
-    st.info(
-        "This application provides an educational image-based estimate. It does not "
-        "measure taste, internal spoilage, pesticide residues, microbes or food safety."
-    )
+    **Model design**
+    - Shared MobileNetV3 Small feature extractor
+    - Fruit classification head: 7 classes
+    - Visual quality classification head: 3 classes (Bad, Good, Mixed)
 
-    st.markdown("### Project Footer")
-    st.caption("AgroVision AI | B.Tech Biotechnology ")
+    **Supported fruit classes**
+    Apple, Banana, Guava, Lemon, Lime, Orange and Pomegranate.
+    """)
+
+    st.markdown("### Important limitations")
+    st.warning("""
+    - This application predicts visual patterns from an image; it does not test chemical composition or food safety.
+    - The 90% threshold is a basic confidence filter, not a guaranteed unknown-object detector. Unsupported images may still receive high confidence, and valid fruit images may be rejected.
+    - Lemon quality predictions are not validated because the dataset contained only Mixed Lemon samples.
+    - Scan history and analytics are session-based and are cleared when the session resets.
+    - Results should not replace expert inspection, laboratory testing or food-safety certification.
+    """)
+
+st.markdown("---")
+st.markdown(
+    "<div style='text-align:center;color:#a9cdb3;font-size:12px'>"
+    "AgroVision AI • Academic Project Prototype • Built with Python, PyTorch & Streamlit"
+    "</div>",
+    unsafe_allow_html=True
+)
